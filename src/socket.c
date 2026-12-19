@@ -16,6 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,15 +82,6 @@ static int listen_port(socket_list **slist, int port)
 			continue;
 		}
 
-		if (ptr->ai_family == AF_INET)
-			fprintf(stderr, "Listening on %s:%d\n", inet_ntop(ptr->ai_family,
-				&((struct sockaddr_in*)ptr->ai_addr)->sin_addr, strip,
-				sizeof(strip)), port);
-		else if (ptr->ai_family == AF_INET6)
-			fprintf(stderr, "Listening on [%s]:%d\n", inet_ntop(ptr->ai_family,
-				&((struct sockaddr_in6*)ptr->ai_addr)->sin6_addr, strip,
-				sizeof(strip)), port);
-
 #if defined(IPV6_V6ONLY)
 		if (ptr->ai_family == AF_INET6) {
 			y = 1;
@@ -111,6 +103,17 @@ static int listen_port(socket_list **slist, int port)
 		if (bind(s, ptr->ai_addr, ptr->ai_addrlen) < 0) {
 			perror("bind() failed");
 			close(s);
+			/* A conflicting listener on the requested port must not
+			 * degrade into serving the remaining family only: its
+			 * clients get connection refused while tangd looks
+			 * healthy. Other bind errors keep the per-family
+			 * fallback, since a family without configured addresses
+			 * (IPv6 disabled at runtime) must not prevent serving
+			 * on the remaining one. */
+			if (errno == EADDRINUSE) {
+				r = -1;
+				goto cleanup;
+			}
 			continue;
 		}
 
@@ -120,6 +123,15 @@ static int listen_port(socket_list **slist, int port)
 			r = -1;
 			goto cleanup;
 		}
+
+		if (ptr->ai_family == AF_INET)
+			fprintf(stderr, "Listening on %s:%d\n", inet_ntop(ptr->ai_family,
+				&((struct sockaddr_in*)ptr->ai_addr)->sin_addr, strip,
+				sizeof(strip)), port);
+		else if (ptr->ai_family == AF_INET6)
+			fprintf(stderr, "Listening on [%s]:%d\n", inet_ntop(ptr->ai_family,
+				&((struct sockaddr_in6*)ptr->ai_addr)->sin6_addr, strip,
+				sizeof(strip)), port);
 
 		lm = calloc(1, sizeof(socket_list));
 		if (lm == NULL) {

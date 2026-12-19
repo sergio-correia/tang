@@ -1,0 +1,60 @@
+#!/bin/sh -ex
+# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
+#
+# Copyright (c) 2026 Red Hat, Inc.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+
+. helpers
+
+trap 'on_exit' EXIT
+export TMP=$(mktemp -d)
+mkdir -p "${TMP}/db"
+
+tangd-keygen "${TMP}/db" sig exc
+valid_key_perm "${TMP}/db/sig.jwk"
+
+# First server holds the port.
+PORT=$(random_port)
+export PORT
+tangd -p "${PORT}" -l "${TMP}/db" &
+export PID=$!
+wait_for_port "${PORT}"
+
+# A second tangd on the same port must exit instead of silently
+# serving on the remaining family only.
+SECOND_LOG="${TMP}/second.log"
+tangd -p "${PORT}" -l "${TMP}/db" >"${SECOND_LOG}" 2>&1 &
+SECOND_PID=$!
+
+i=0
+while kill -0 "${SECOND_PID}" 2>/dev/null; do
+    i=$((i + 1))
+    if [ ${i} -ge 30 ]; then
+        echo "second tangd is still running after 30s" >&2
+        kill "${SECOND_PID}" 2>/dev/null || true
+        exit 1
+    fi
+    sleep 1
+done
+
+status=0
+wait "${SECOND_PID}" || status=$?
+[ "${status}" -ne 0 ]
+grep -q "Address already in use" "${SECOND_LOG}"
+grep -q "Could not listen port" "${SECOND_LOG}"
+
+# The first server is unaffected.
+fetch /adv | ver "${TMP}/db/sig.jwk"
