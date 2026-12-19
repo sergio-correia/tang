@@ -43,12 +43,15 @@ random_port() {
     echo $(( 10000 + $$ % 20000 ))
 }
 
+# The tests talk to 127.0.0.1, so an IPv4 listener is what the wait
+# must verify: an IPv6-only listener -- the shape a partially bound
+# tangd leaves behind -- must not satisfy it. -4 filters the family
+# on both ss and sockstat.
 check_if_port_listening() {
     if [ -n "${TANG_BSD}" ]; then
-        sockstat -l|grep "[\:\.]${1}" >/dev/null 2>&1
+        sockstat -4 -l|grep "[\:\.]${1}" >/dev/null 2>&1
     else
-
-        ss -anl|grep "[\:\.]${1}"|grep LISTEN >/dev/null 2>&1
+        ss -4 -anl|grep "[\:\.]${1}"|grep LISTEN >/dev/null 2>&1
     fi
 }
 
