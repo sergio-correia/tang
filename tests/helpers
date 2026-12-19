@@ -27,16 +27,20 @@ ver() {
 }
 
 random_port() {
-    if [ -n "${TANG_BSD}" ]; then
-        jot -r 1 1024 65536
-    else
-        if test -f /dev/urandom;
-        then
-            shuf -i 1024-65535 -n 1 --random-file=/dev/urandom
-        else
-            shuf -i 1024-65535 -n 1
-        fi
-    fi
+    # The suite runs the e2e tests in parallel, and every test is a
+    # distinct process that starts exactly one server, so deriving
+    # the port from the test's own PID makes concurrent draws unique
+    # by construction. A random draw over a 64k range let two
+    # concurrent tests collide: the tangd losing the race bound
+    # [::] only, wait_for_port() was satisfied by that listener, and
+    # the test's IPv4 curl failed with connection refused.
+    #
+    # A test that needs a second server must not reuse this -- $$ is
+    # per-process, so a second draw returns the same port. The range
+    # stays below the local ephemeral range (32768+ on Linux) so a
+    # LISTEN bind does not race an outgoing connection's source
+    # port. POSIX arithmetic, so the shuf/jot split goes away.
+    echo $(( 10000 + $$ % 20000 ))
 }
 
 check_if_port_listening() {
